@@ -9,7 +9,8 @@ let package = Package(
             name: "ClaudeUsageMenu",
             path: "Sources/ClaudeUsageMenu",
             linkerSettings: [
-                .linkedFramework("Security")
+                .linkedFramework("Security"),
+                .linkedFramework("ServiceManagement")
             ]
         )
     ]

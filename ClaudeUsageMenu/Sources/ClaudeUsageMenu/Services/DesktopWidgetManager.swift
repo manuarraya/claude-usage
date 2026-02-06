@@ -31,6 +31,18 @@ enum WidgetType: String, CaseIterable {
     }
 }
 
+// MARK: - Grid Config
+
+private enum Grid {
+    static let cellSize: CGFloat = 20
+    static let edgePadding: CGFloat = 20
+    static let widgetGap: CGFloat = 14
+    static let edgeSnapThreshold: CGFloat = 30
+    static let widgetSnapThreshold: CGFloat = 20
+}
+
+// MARK: - Widget Manager
+
 @MainActor
 final class DesktopWidgetManager: ObservableObject {
     static let shared = DesktopWidgetManager()
@@ -41,6 +53,9 @@ final class DesktopWidgetManager: ObservableObject {
     private var dataLoader: StatsDataLoader?
     private var planUsage: PlanUsageLoader?
     private var configured = false
+
+    private var snapWorkItems: [WidgetType: DispatchWorkItem] = [:]
+    private var isSnapping: Set<WidgetType> = []
 
     func configure(dataLoader: StatsDataLoader, planUsage: PlanUsageLoader) {
         guard !configured else { return }
@@ -71,12 +86,14 @@ final class DesktopWidgetManager: ObservableObject {
         visibleWidgets.contains(type)
     }
 
+    // MARK: - Show / Hide
+
     private func showWidget(_ type: WidgetType) {
         guard configured, windows[type] == nil else { return }
         guard let dataLoader, let planUsage else { return }
 
         let size = type.defaultSize
-        let window = createWindow(size: size, key: type.rawValue)
+        let window = createWindow(type: type, size: size)
 
         let rootView: AnyView
         switch type {
@@ -101,11 +118,16 @@ final class DesktopWidgetManager: ObservableObject {
     }
 
     private func hideWidget(_ type: WidgetType) {
+        snapWorkItems[type]?.cancel()
+        snapWorkItems[type] = nil
         windows[type]?.close()
         windows[type] = nil
     }
 
-    private func createWindow(size: NSSize, key: String) -> NSWindow {
+    // MARK: - Window Creation
+
+    private func createWindow(type: WidgetType, size: NSSize) -> NSWindow {
+        let key = type.rawValue
         let origin: NSPoint
         if UserDefaults.standard.object(forKey: "\(key).x") != nil {
             origin = NSPoint(
@@ -113,7 +135,7 @@ final class DesktopWidgetManager: ObservableObject {
                 y: UserDefaults.standard.double(forKey: "\(key).y")
             )
         } else {
-            origin = defaultPosition(for: key, size: size)
+            origin = defaultPosition(for: type, size: size)
         }
 
         let window = WidgetWindow(
@@ -133,25 +155,112 @@ final class DesktopWidgetManager: ObservableObject {
             forName: NSWindow.didMoveNotification,
             object: window,
             queue: .main
-        ) { notification in
-            guard let w = notification.object as? NSWindow else { return }
-            UserDefaults.standard.set(w.frame.origin.x, forKey: "\(key).x")
-            UserDefaults.standard.set(w.frame.origin.y, forKey: "\(key).y")
+        ) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, !self.isSnapping.contains(type) else { return }
+                self.snapWorkItems[type]?.cancel()
+                let work = DispatchWorkItem { [weak self] in
+                    Task { @MainActor in self?.snapToGrid(type: type) }
+                }
+                self.snapWorkItems[type] = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+            }
         }
 
         return window
     }
 
-    private func defaultPosition(for key: String, size: NSSize) -> NSPoint {
+    // MARK: - Grid Snapping
+
+    private func snapToGrid(type: WidgetType) {
+        guard let window = windows[type] else { return }
         let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
-        let x = screen.maxX - size.width - 40
-        let typeIndex = WidgetType.allCases.firstIndex { $0.rawValue == key } ?? 0
-        let y = screen.maxY - CGFloat(typeIndex) * 240 - size.height - 40
-        return NSPoint(x: x, y: y)
+        let frame = window.frame
+
+        // Start with grid-aligned position
+        var x = round(frame.origin.x / Grid.cellSize) * Grid.cellSize
+        var y = round(frame.origin.y / Grid.cellSize) * Grid.cellSize
+
+        // Edge snapping — snap to screen edges with padding
+        if abs(x - screen.minX) < Grid.edgeSnapThreshold {
+            x = screen.minX + Grid.edgePadding
+        }
+        if abs(x + frame.width - screen.maxX) < Grid.edgeSnapThreshold {
+            x = screen.maxX - frame.width - Grid.edgePadding
+        }
+        if abs(y - screen.minY) < Grid.edgeSnapThreshold {
+            y = screen.minY + Grid.edgePadding
+        }
+        if abs(y + frame.height - screen.maxY) < Grid.edgeSnapThreshold {
+            y = screen.maxY - frame.height - Grid.edgePadding
+        }
+
+        // Widget-to-widget snapping — align with other visible widgets
+        for (otherType, otherWindow) in windows where otherType != type {
+            let other = otherWindow.frame
+
+            // Align left edges
+            if abs(x - other.origin.x) < Grid.widgetSnapThreshold {
+                x = other.origin.x
+            }
+            // Align right edges
+            if abs((x + frame.width) - (other.origin.x + other.width)) < Grid.widgetSnapThreshold {
+                x = other.origin.x + other.width - frame.width
+            }
+            // Stack below (this widget's top edge near other's bottom edge)
+            if abs((y + frame.height) - (other.origin.y - Grid.widgetGap)) < Grid.widgetSnapThreshold {
+                y = other.origin.y - Grid.widgetGap - frame.height
+            }
+            // Stack above (this widget's bottom edge near other's top edge)
+            if abs(y - (other.origin.y + other.height + Grid.widgetGap)) < Grid.widgetSnapThreshold {
+                y = other.origin.y + other.height + Grid.widgetGap
+            }
+        }
+
+        // Clamp to screen bounds
+        x = max(screen.minX, min(x, screen.maxX - frame.width))
+        y = max(screen.minY, min(y, screen.maxY - frame.height))
+
+        let snapped = NSPoint(x: x, y: y)
+
+        // Animate snap
+        isSnapping.insert(type)
+        NSAnimationContext.runAnimationGroup({ context in
+            context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().setFrameOrigin(snapped)
+        }, completionHandler: { [weak self] in
+            self?.isSnapping.remove(type)
+            let key = type.rawValue
+            UserDefaults.standard.set(snapped.x, forKey: "\(key).x")
+            UserDefaults.standard.set(snapped.y, forKey: "\(key).y")
+        })
+    }
+
+    // MARK: - Default Positions (stacked on right edge)
+
+    private func defaultPosition(for type: WidgetType, size: NSSize) -> NSPoint {
+        let screen = NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1920, height: 1080)
+        let x = screen.maxX - size.width - Grid.edgePadding
+
+        // Stack from top-right, each widget below the previous
+        var y = screen.maxY - size.height - Grid.edgePadding
+        for t in WidgetType.allCases {
+            if t == type { break }
+            if windows[t] != nil || visibleWidgets.contains(t) {
+                y -= t.defaultSize.height + Grid.widgetGap
+            }
+        }
+
+        // Grid-align the default position
+        let snappedX = round(x / Grid.cellSize) * Grid.cellSize
+        let snappedY = round(y / Grid.cellSize) * Grid.cellSize
+        return NSPoint(x: snappedX, y: snappedY)
     }
 }
 
-// Borderless window that accepts mouse events for dragging
+// MARK: - Widget Window
+
 private class WidgetWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }

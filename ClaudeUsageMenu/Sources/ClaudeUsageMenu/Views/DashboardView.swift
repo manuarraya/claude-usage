@@ -101,14 +101,42 @@ struct DashboardView: View {
     }
 }
 
-// MARK: - Widget Toggle Section
+// MARK: - Settings Section
 
 private struct WidgetToggleSection: View {
     @ObservedObject var widgetManager: DesktopWidgetManager
+    @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
 
     var body: some View {
-        CardContainer(title: "DESKTOP WIDGETS") {
+        CardContainer(title: "SETTINGS") {
             VStack(spacing: 6) {
+                // Launch at login
+                HStack(spacing: 8) {
+                    Image(systemName: "power")
+                        .font(.system(size: 10))
+                        .foregroundStyle(DS.accent.opacity(0.6))
+                        .frame(width: 16)
+                    Text("Launch at Login")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(DS.textSecondary)
+                    Spacer()
+                    Toggle("", isOn: $launchAtLogin)
+                        .toggleStyle(.switch)
+                        .tint(DS.accent)
+                        .scaleEffect(0.65)
+                        .frame(width: 40)
+                        .onChange(of: launchAtLogin) { _, newValue in
+                            toggleLaunchAtLogin(newValue)
+                        }
+                }
+                .padding(.vertical, 2)
+
+                Rectangle()
+                    .fill(Color.white.opacity(0.04))
+                    .frame(height: 0.5)
+                    .padding(.vertical, 4)
+
+                // Desktop widgets
                 ForEach(WidgetType.allCases, id: \.self) { type in
                     HStack(spacing: 8) {
                         Image(systemName: type.icon)
@@ -141,4 +169,18 @@ private struct WidgetToggleSection: View {
             }
         }
     }
+
+    private func toggleLaunchAtLogin(_ enable: Bool) {
+        do {
+            if enable {
+                try SMAppService.mainApp.register()
+            } else {
+                try SMAppService.mainApp.unregister()
+            }
+        } catch {
+            launchAtLogin = SMAppService.mainApp.status == .enabled
+        }
+    }
 }
+
+import ServiceManagement
