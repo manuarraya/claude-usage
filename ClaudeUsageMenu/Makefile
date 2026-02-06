@@ -12,6 +12,7 @@ bundle: build
 	mkdir -p $(APP_BUNDLE)/Contents/Resources
 	cp "$$(swift build -c release --show-bin-path)/$(APP_NAME)" $(APP_BUNDLE)/Contents/MacOS/
 	cp SupportFiles/Info.plist $(APP_BUNDLE)/Contents/
+	cp SupportFiles/AppIcon.icns $(APP_BUNDLE)/Contents/Resources/
 
 run: bundle
 	open $(APP_BUNDLE)
