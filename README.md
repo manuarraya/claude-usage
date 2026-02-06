@@ -4,6 +4,21 @@ A macOS menu bar app that shows your Claude plan usage at a glance. It sits in y
 
 ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-blue) ![Swift](https://img.shields.io/badge/Swift-5.10-orange)
 
+## Screenshots
+
+<p align="center">
+  <img src="screenshots/dashboard-top.png" width="380" alt="Dashboard — plan usage, stats, daily activity">
+  <img src="screenshots/dashboard-bottom.png" width="380" alt="Dashboard — tokens by model, hourly heatmap, model breakdown">
+</p>
+
+<p align="center">
+  <img src="screenshots/menubar-icon.png" alt="Menu bar icon">
+  &nbsp;&nbsp;
+  <img src="screenshots/widget-plan-usage.png" width="240" alt="Plan usage widget">
+  <img src="screenshots/widget-stats.png" width="240" alt="Stats widget">
+  <img src="screenshots/widget-activity.png" width="240" alt="Activity widget">
+</p>
+
 ## What it does
 
 - **Menu bar indicator** — shows your current 5h/7d usage as percentages right in the menu bar. Icon changes when you're getting close to limits.
